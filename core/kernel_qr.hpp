@@ -169,6 +169,72 @@ __global__ void quadratic_regularizer_update_x_odd_old(
 }
 
 template <typename T>
+__global__ void quadratic_regularizer_update_x_single_old(
+        T *x,
+        const T *phi1,
+        const T *phi2,
+        const T * __restrict__ c,
+        const T step_size,
+        const T scale,
+        const int n_rows,
+        const int n_cols,
+        const int work_size,
+        T *block_row_sum,
+        T *block_col_sum,
+        T *obj
+) {
+    const int n = UPDATE_X_BLOCK_SIZE_X * blockIdx.x + threadIdx.x;
+    const int m = work_size * blockIdx.y;
+    const int tm = min(work_size, n_cols - m);
+    T t_row_sum = 0, t_col_sum, x_val, c_val;
+    T t_obj_sum = 0;
+
+    // load phi_1 to register
+    T r_phi1;
+    if (n < n_rows) {
+        r_phi1 = phi1[n];
+    }
+
+    // load phi2 to shared memory
+    __shared__ T s_phi2[UPDATE_X_BLOCK_SIZE_X];
+    if (threadIdx.x < tm) {
+        s_phi2[threadIdx.x] = phi2[threadIdx.x + m];
+    }
+    __syncthreads();
+
+    // update x
+    int offset = OFFSET(n, m, n_rows);
+    if (n < n_rows) {
+        for (int idx = 0; idx < tm; idx++) {
+            x_val = x[offset];
+            c_val = c[offset];
+            x_val = max(x_val + r_phi1 + s_phi2[idx] - step_size * c_val, 0.) / scale;
+            x[offset] = x_val //- step_size * c_val;
+            t_row_sum += x_val;
+            t_obj_sum += x_val * c_val;
+            t_col_sum = _warp_reduce_sum(x_val);
+            if (threadIdx.x % 32 == 0) {
+                atomicAdd(&block_col_sum[(m + idx) * gridDim.x + blockIdx.x], t_col_sum);
+            }
+            offset += n_rows;
+        }
+        block_row_sum[n * gridDim.y + blockIdx.y] = t_row_sum;
+    } else {
+        for (int idx = 0; idx < tm; idx++) {
+            t_col_sum = _warp_reduce_sum(0.);
+            if (threadIdx.x % 32 == 0) {
+                atomicAdd(&block_col_sum[(m + idx) * gridDim.x + blockIdx.x], t_col_sum);
+            }
+        }
+    }
+    t_obj_sum = _warp_reduce_sum(t_obj_sum);
+    if (threadIdx.x % 32 == 0) {
+        atomicAdd(obj, t_obj_sum);
+    }
+}
+
+
+template <typename T>
 __global__ void quadratic_regularizer_update_x_even(
         T *x,
         const T * __restrict__ phi1,
@@ -374,6 +440,116 @@ __global__ void quadratic_regularizer_update_x_odd(
     atomicAdd(&block_row_sum[(n % n_rows) * gridDim.y + blockIdx.y], row_sum[threadIdx.x]);
     atomicAdd(&block_row_sum[((n + G_BLOCK_SIZE) % n_rows) * gridDim.y + blockIdx.y], row_sum[threadIdx.x + G_BLOCK_SIZE]);
 }
+
+template <typename T>
+__global__ void quadratic_regularizer_update_x_single(
+        T *x,
+        const T * __restrict__ phi1,
+        const T * __restrict__ phi2,
+        const T * __restrict__ c,
+        const T step_size,
+        const T scale,
+        const int n_rows,
+        const int n_cols,
+        const int n_total,
+        const int work_size,
+        T *block_row_sum,
+        T *block_col_sum,
+        T *obj
+) {
+    const int n_start = UPDATE_X_BLOCK_SIZE_X * blockIdx.x;
+    const int n = n_start + threadIdx.x;
+    const int m = work_size * blockIdx.y;
+    const int tm = min(work_size, n_cols - m);
+    T t_col_sum, x_val, c_val;
+    T t_obj_sum = 0, leftover = 0;
+    bool have_leftover = false;
+
+    // load phi1 to shared memory
+    __shared__ T r_phi1[G_BLOCK_SIZE * 2];
+    r_phi1[threadIdx.x] = (n < n_rows)?phi1[n]:phi1[n - n_rows];
+    r_phi1[threadIdx.x + G_BLOCK_SIZE] = (n + G_BLOCK_SIZE < n_rows)?
+            phi1[n + G_BLOCK_SIZE]:
+            phi1[n - n_rows + G_BLOCK_SIZE];
+
+    // load phi2 to shared memory
+    __shared__ T s_phi2[G_BLOCK_SIZE + 1];
+    s_phi2[threadIdx.x] = (threadIdx.x < min(tm + 1, n_cols - m))?phi2[m + threadIdx.x]:0;
+
+    // sum of rows
+    __shared__ T row_sum[G_BLOCK_SIZE * 2];
+    row_sum[threadIdx.x] = 0;
+    row_sum[threadIdx.x + G_BLOCK_SIZE] = 0;
+    __syncthreads();
+
+    // update x
+    int offset = OFFSET(n, m, n_rows);
+    int shift = OFFSET(n_start, m, n_rows) % G_BLOCK_SIZE;
+    shift = (shift > 0)?(G_BLOCK_SIZE - shift):0;
+    
+    for (int idx = 0; idx < tm; idx++) {
+        // get shift for first whole block
+        shift = OFFSET(n_start, m + idx, n_rows) % G_BLOCK_SIZE;
+        shift = (shift > 0)?(G_BLOCK_SIZE - shift):0;
+
+        if (n_start + shift >= n_rows) {
+            if (have_leftover) {
+                // accumulate sum of col
+                t_col_sum = _warp_reduce_sum(leftover);
+                if (threadIdx.x % 32 == 0) {
+                    atomicAdd(&block_col_sum[(m + idx) * gridDim.x + blockIdx.x], t_col_sum);
+                }
+                leftover = 0;
+                have_leftover = false;
+            }
+            offset += n_rows;
+            continue;
+        }
+        __syncthreads();
+        // load values of x and c (make sure x_val is 0 after update if out of bound)
+        x_val = (offset + shift < n_total)?x[offset + shift]:-1e10;
+        c_val = (offset + shift < n_total)?c[offset + shift]:1e10;
+        // compute update
+        x_val = (n + shift < n_rows)?
+                max(x_val + r_phi1[threadIdx.x + shift] + s_phi2[idx] - step_size * c_val, 0.) / scale:
+                max(x_val + r_phi1[threadIdx.x + shift] + s_phi2[idx + 1] - step_size * c_val, 0.) / scale;
+        // update x (may diverge in warp...)
+        if (offset + shift < n_total) {
+            x[offset + shift] = x_val //- step_size * c_val;
+        }
+        // accumulate sum of row
+        row_sum[threadIdx.x + shift] += x_val;
+        
+        // accumulate objective value
+        t_obj_sum += x_val * c_val;
+        // accumulate sum of col
+        t_col_sum = _warp_reduce_sum((n + shift < n_rows)?(x_val + leftover):leftover);
+        if (threadIdx.x % 32 == 0) {
+            atomicAdd(&block_col_sum[(m + idx) * gridDim.x + blockIdx.x], t_col_sum);
+        }
+        // leftover for next col
+        leftover = ((n + shift >= n_rows) && (offset + shift < n_total))?x_val:0;
+        have_leftover = (n_start + shift + G_BLOCK_SIZE >= n_rows);
+        // work on next col
+        offset += n_rows;
+    }
+    if (have_leftover && (m + tm < n_cols)) { // there is leftover
+        t_col_sum = _warp_reduce_sum(leftover);
+        if (threadIdx.x % 32 == 0) {
+            atomicAdd(&block_col_sum[(m + tm) * gridDim.x + blockIdx.x], t_col_sum);
+        }
+        leftover = 0;
+    }
+    __syncthreads();
+    atomicAdd(&block_row_sum[(n % n_rows) * gridDim.y + blockIdx.y], row_sum[threadIdx.x]);
+    atomicAdd(&block_row_sum[((n + G_BLOCK_SIZE) % n_rows) * gridDim.y + blockIdx.y], row_sum[threadIdx.x + G_BLOCK_SIZE]);
+
+    t_obj_sum = _warp_reduce_sum(t_obj_sum);
+    if (threadIdx.x % 32 == 0) {
+        atomicAdd(obj, t_obj_sum);
+    }
+}
+
 
 template <typename T>
 __global__ void reduce_axis_sum_step(const int n_block,

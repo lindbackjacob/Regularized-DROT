@@ -308,4 +308,3 @@ void warm_start_q_drot_cuda(
     // cudaFree(col_sum_1);
     // cudaFree(col_sum_2);
 }
-

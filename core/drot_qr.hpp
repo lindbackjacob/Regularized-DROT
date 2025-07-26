@@ -70,6 +70,7 @@ void quadratic_regularizer_step(T *x,
         const int n_cols,
         const int work_size_update_x,
         const int n_iter,
+        const bool single_update,
         T *aux) {
     // aux[0]: objective value, aux[1]: sum of matrix X
     // aux[2]: row residual,    aux[3]: col residual
@@ -78,8 +79,41 @@ void quadratic_regularizer_step(T *x,
     dim3 grid_update_x(CEILDIV(n_rows, UPDATE_X_BLOCK_SIZE_X),
             CEILDIV(n_cols, work_size_update_x));
     dim3 block_update_x(UPDATE_X_THREAD_SIZE_X);
-    
-    if (n_iter % 2 == 0) {
+
+    if (single_update) {
+        if (min(n_cols, n_rows) > 2 * G_BLOCK_SIZE) {
+            quadratic_regularizer_update_x_single<T><<<grid_update_x, block_update_x>>>(
+                x,
+                phi1,
+                phi2,
+                c,
+                step_size,
+                scale,
+                n_rows,
+                n_cols,
+                n_rows * n_cols,
+                work_size_update_x,
+                row_sum_1,
+                col_sum_1,
+                &aux[0]
+            );
+        } else {
+            quadratic_regularizer_update_x_single_old<T><<<grid_update_x, block_update_x>>>(
+                x,
+                phi1,
+                phi2,
+                c,
+                step_size,
+                scale,
+                n_rows,
+                n_cols,
+                work_size_update_x,
+                row_sum_1,
+                col_sum_1,
+                &aux[0]
+            );
+        }
+    } else if (n_iter % 2 == 0) {
         if (min(n_cols, n_rows) > 2 * G_BLOCK_SIZE) {
             quadratic_regularizer_update_x_even<T><<<grid_update_x, block_update_x>>>(
                 x,
@@ -186,7 +220,8 @@ void quadratic_regularizer_drot(
     T _aux[5];
     T residual = 1e9;
     int n_iter = 0;
-    
+    bool single_update = (max_iters <= 1);
+
     while ((n_iter < max_iters) /*&& (residual > eps)*/) {
         cudaMemset(aux, 0, 4 * sizeof(T));
         cudaMemset(row_sum_1, 0, n_rows * CEILDIV(n_cols, work_size_update_x) * sizeof(T));
@@ -211,7 +246,8 @@ void quadratic_regularizer_drot(
                 n_cols,
                 work_size_update_x,
                 n_iter,
-                aux
+                aux,
+                single_update
         );
 
         if (n_iter % 2 == 0) {
