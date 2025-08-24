@@ -74,7 +74,7 @@ void quadratic_regularizer_step(T *x,
         T *aux) {
     // aux[0]: objective value, aux[1]: sum of matrix X
     // aux[2]: row residual,    aux[3]: col residual
-    // aux[4]: alpha
+    // aux[4]: alpha,           aux[5]: sparsity
 
     dim3 grid_update_x(CEILDIV(n_rows, UPDATE_X_BLOCK_SIZE_X),
             CEILDIV(n_cols, work_size_update_x));
@@ -110,7 +110,8 @@ void quadratic_regularizer_step(T *x,
                 work_size_update_x,
                 row_sum_1,
                 col_sum_1,
-                &aux[0]
+                &aux[0],
+                &aux[5]
             );
         }
     } else if (n_iter % 2 == 0) {
@@ -128,7 +129,8 @@ void quadratic_regularizer_step(T *x,
                 work_size_update_x,
                 row_sum_1,
                 col_sum_1,
-                &aux[0]
+                &aux[0],
+                &aux[5]
             );
         } else {
             quadratic_regularizer_update_x_even_old<T><<<grid_update_x, block_update_x>>>(
@@ -143,7 +145,8 @@ void quadratic_regularizer_step(T *x,
                 work_size_update_x,
                 row_sum_1,
                 col_sum_1,
-                &aux[0]
+                &aux[0],
+                &aux[5]
             );
         }
     } else {
@@ -217,17 +220,21 @@ void quadratic_regularizer_drot(
         T *aux,
         int *_n_iter,
         T *_objective) {
-    T _aux[5];
+    T _aux[6];
     T residual = 1e9;
+    T sparsity_ratio = -1;
+    T max_sparsity_ratio = 1 - (1 / (min(n_rows, n_cols)));
+    T sparsity_thres = 1e-3;
+    T adapt_step = step_size;
     int n_iter = 0;
     bool single_update = (max_iters <= 1);
 
     while ((n_iter < max_iters) /*&& (residual > eps)*/) {
-        cudaMemset(aux, 0, 4 * sizeof(T));
+        cudaMemset(aux, 0, 6 * sizeof(T)); //Why 4?
         cudaMemset(row_sum_1, 0, n_rows * CEILDIV(n_cols, work_size_update_x) * sizeof(T));
         cudaMemset(col_sum_1, 0, n_cols * CEILDIV(n_rows, UPDATE_X_BLOCK_SIZE_X) * sizeof(T));
         quadratic_regularizer_step(x,
-                step_size,
+                adapt_step,
                 scale,
                 a,
                 row_sum,
@@ -251,7 +258,7 @@ void quadratic_regularizer_drot(
         );
 
         if (n_iter % 2 == 0) {
-            cudaMemcpy(_aux, aux, 5 * sizeof(T), cudaMemcpyDeviceToHost);
+            cudaMemcpy(_aux, aux, 6 * sizeof(T), cudaMemcpyDeviceToHost);
             residual = sqrt(_aux[2] + _aux[3]);
             *_objective = _aux[0];
             // aux[0]: objective value, aux[1]: sum of matrix X
@@ -261,6 +268,26 @@ void quadratic_regularizer_drot(
             if (residual < eps) {
                 fix_x<T><<<CEILDIV(n_rows * n_cols, G_BLOCK_SIZE * FIX_X_WORK_SIZE), G_BLOCK_SIZE>>>(x, c, step_size, n_rows * n_cols);
                 break;
+            }
+        }
+
+
+        if ((n_iter+1) % 10 == 0) {
+            T sparsity = _aux[5];
+            T sparsity_ratio_n = sparsity / (n_rows * n_cols);
+            T step_scale = 2 * sqrt(sparsity_ratio_n * (1 - sparsity_ratio_n)) / (r_weight*(n_rows + n_cols));
+            if (abs(sparsity_ratio_n - sparsity_ratio) < sparsity_thres && sparsity_ratio_n < 0.95 * max_sparsity_ratio && step_scale < 1) {
+                T step_new = step_size * step_scale;
+                dim3 grid_update_aux(CEILDIV(max(n_rows, n_cols), UPDATE_AUX_BLOCK_SIZE_X), 2);
+                dim3 block_update_aux(UPDATE_AUX_BLOCK_SIZE_X);
+                rescale_vectors<T><<<grid_update_aux, block_update_aux>>>(
+                    n_rows, n_cols, step_size, step_new, phi1, phi2, p, q, row_sum, col_sum, &aux[1], row_sum_1, col_sum_1, a, b, &aux[4]);
+
+                rescale_alpha<<<1, 1>>>(step_size, step_new, &aux[1], &aux[4]);
+                adapt_step = step_new;
+                sparsity_thres = -1; //Only update once
+            } else {
+                sparsity_ratio = sparsity_ratio_n;
             }
         }
         
@@ -333,7 +360,8 @@ T* quadratic_regularizer_drot_wrapper(const T *_c, // cost
     // aux[0]: objective value, aux[1]: sum of matrix X
     // aux[2]: row residual,    aux[3]: col residual
     // aux[4]: alpha
-    cudaMalloc((void**)&aux, 5*sizeof(T));
+    // aux[5]: sparsity ratio
+    cudaMalloc((void**)&aux, 6*sizeof(T));
 
     // copy data from CPU to GPU
     cudaMemcpy(c, _c, mat_size, cudaMemcpyHostToDevice);

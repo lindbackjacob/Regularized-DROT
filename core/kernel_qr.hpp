@@ -60,13 +60,15 @@ __global__ void quadratic_regularizer_update_x_even_old(
         const int work_size,
         T *block_row_sum,
         T *block_col_sum,
-        T *obj
+        T *obj,
+        T *sparsity
 ) {
     const int n = UPDATE_X_BLOCK_SIZE_X * blockIdx.x + threadIdx.x;
     const int m = work_size * blockIdx.y;
     const int tm = min(work_size, n_cols - m);
     T t_row_sum = 0, t_col_sum, x_val, c_val;
     T t_obj_sum = 0;
+    T t_sparsity = 0;
 
     // load phi_1 to register
     T r_phi1;
@@ -91,6 +93,9 @@ __global__ void quadratic_regularizer_update_x_even_old(
             x[offset] = x_val - step_size * c_val;
             t_row_sum += x_val;
             t_obj_sum += x_val * c_val;
+            if (x_val == 0.) {
+                t_sparsity += 1.;
+            }
             t_col_sum = _warp_reduce_sum(x_val);
             if (threadIdx.x % 32 == 0) {
                 atomicAdd(&block_col_sum[(m + idx) * gridDim.x + blockIdx.x], t_col_sum);
@@ -107,8 +112,10 @@ __global__ void quadratic_regularizer_update_x_even_old(
         }
     }
     t_obj_sum = _warp_reduce_sum(t_obj_sum);
+    t_sparsity = _warp_reduce_sum(t_sparsity);
     if (threadIdx.x % 32 == 0) {
         atomicAdd(obj, t_obj_sum);
+        atomicAdd(sparsity, t_sparsity);
     }
 }
 
@@ -181,13 +188,14 @@ __global__ void quadratic_regularizer_update_x_single_old(
         const int work_size,
         T *block_row_sum,
         T *block_col_sum,
-        T *obj
+        T *obj,
+        T *sparsity
 ) {
     const int n = UPDATE_X_BLOCK_SIZE_X * blockIdx.x + threadIdx.x;
     const int m = work_size * blockIdx.y;
     const int tm = min(work_size, n_cols - m);
     T t_row_sum = 0, t_col_sum, x_val, c_val;
-    T t_obj_sum = 0;
+    T t_obj_sum = 0, t_sparsity = 0;
 
     // load phi_1 to register
     T r_phi1;
@@ -209,9 +217,12 @@ __global__ void quadratic_regularizer_update_x_single_old(
             x_val = x[offset];
             c_val = c[offset];
             x_val = max(x_val + r_phi1 + s_phi2[idx] - step_size * c_val, 0.) / scale;
-            x[offset] = x_val //- step_size * c_val;
+            x[offset] = x_val; //- step_size * c_val;
             t_row_sum += x_val;
             t_obj_sum += x_val * c_val;
+            if (x_val == 0.) {
+                t_sparsity += 1.;
+            }
             t_col_sum = _warp_reduce_sum(x_val);
             if (threadIdx.x % 32 == 0) {
                 atomicAdd(&block_col_sum[(m + idx) * gridDim.x + blockIdx.x], t_col_sum);
@@ -230,6 +241,7 @@ __global__ void quadratic_regularizer_update_x_single_old(
     t_obj_sum = _warp_reduce_sum(t_obj_sum);
     if (threadIdx.x % 32 == 0) {
         atomicAdd(obj, t_obj_sum);
+        atomicAdd(sparsity, t_sparsity);
     }
 }
 
@@ -248,7 +260,8 @@ __global__ void quadratic_regularizer_update_x_even(
         const int work_size,
         T *block_row_sum,
         T *block_col_sum,
-        T *obj
+        T *obj,
+        T *sparsity
 ) {
     const int n_start = UPDATE_X_BLOCK_SIZE_X * blockIdx.x;
     const int n = n_start + threadIdx.x;
@@ -256,6 +269,7 @@ __global__ void quadratic_regularizer_update_x_even(
     const int tm = min(work_size, n_cols - m);
     T t_col_sum, x_val, c_val;
     T t_obj_sum = 0, leftover = 0;
+    T t_sparsity = 0;
     bool have_leftover = false;
 
     // load phi1 to shared memory
@@ -315,6 +329,9 @@ __global__ void quadratic_regularizer_update_x_even(
         
         // accumulate objective value
         t_obj_sum += x_val * c_val;
+        if (x_val == 0.) {
+            t_sparsity += 1.;
+        }
         // accumulate sum of col
         t_col_sum = _warp_reduce_sum((n + shift < n_rows)?(x_val + leftover):leftover);
         if (threadIdx.x % 32 == 0) {
@@ -338,8 +355,10 @@ __global__ void quadratic_regularizer_update_x_even(
     atomicAdd(&block_row_sum[((n + G_BLOCK_SIZE) % n_rows) * gridDim.y + blockIdx.y], row_sum[threadIdx.x + G_BLOCK_SIZE]);
 
     t_obj_sum = _warp_reduce_sum(t_obj_sum);
+    t_sparsity = _warp_reduce_sum(t_sparsity);
     if (threadIdx.x % 32 == 0) {
         atomicAdd(obj, t_obj_sum);
+        atomicAdd(sparsity, t_sparsity);
     }
 }
 
@@ -455,7 +474,8 @@ __global__ void quadratic_regularizer_update_x_single(
         const int work_size,
         T *block_row_sum,
         T *block_col_sum,
-        T *obj
+        T *obj,
+        T *sparsity
 ) {
     const int n_start = UPDATE_X_BLOCK_SIZE_X * blockIdx.x;
     const int n = n_start + threadIdx.x;
@@ -463,6 +483,7 @@ __global__ void quadratic_regularizer_update_x_single(
     const int tm = min(work_size, n_cols - m);
     T t_col_sum, x_val, c_val;
     T t_obj_sum = 0, leftover = 0;
+    T t_sparsity = 0;
     bool have_leftover = false;
 
     // load phi1 to shared memory
@@ -515,13 +536,16 @@ __global__ void quadratic_regularizer_update_x_single(
                 max(x_val + r_phi1[threadIdx.x + shift] + s_phi2[idx + 1] - step_size * c_val, 0.) / scale;
         // update x (may diverge in warp...)
         if (offset + shift < n_total) {
-            x[offset + shift] = x_val //- step_size * c_val;
+            x[offset + shift] = x_val; //- step_size * c_val;
         }
         // accumulate sum of row
         row_sum[threadIdx.x + shift] += x_val;
         
         // accumulate objective value
         t_obj_sum += x_val * c_val;
+        if (x_val == 0.) {
+            t_sparsity += 1.;
+        }
         // accumulate sum of col
         t_col_sum = _warp_reduce_sum((n + shift < n_rows)?(x_val + leftover):leftover);
         if (threadIdx.x % 32 == 0) {
@@ -545,8 +569,10 @@ __global__ void quadratic_regularizer_update_x_single(
     atomicAdd(&block_row_sum[((n + G_BLOCK_SIZE) % n_rows) * gridDim.y + blockIdx.y], row_sum[threadIdx.x + G_BLOCK_SIZE]);
 
     t_obj_sum = _warp_reduce_sum(t_obj_sum);
+    t_sparsity = _warp_reduce_sum(t_sparsity);
     if (threadIdx.x % 32 == 0) {
         atomicAdd(obj, t_obj_sum);
+        atomicAdd(sparsity, t_sparsity);
     }
 }
 
@@ -652,8 +678,63 @@ __global__ void fix_x(
     int offset = blockIdx.x * G_BLOCK_SIZE * FIX_X_WORK_SIZE + threadIdx.x;
     for (int i = 0; i < FIX_X_WORK_SIZE; i++) {
         if (offset < total) {
-            x[offset] = max(x[offset] + step_size * c[offset], 0.);
+            x[offset] = max(x[offset] + step_size * c[offset], 0.); // Why + c
         }
         offset += G_BLOCK_SIZE;
     }
+}
+
+
+template <typename T>
+__global__ void rescale_vectors(const int n_rows,
+        const int n_cols,
+        const T step_prev,
+        const T step,
+        T *phi1,
+        T *phi2,
+        const T * __restrict__ p,
+        const T * __restrict__ q,
+        const T * __restrict__ row_sum,
+        const T * __restrict__ col_sum,
+        const T * __restrict__ x_sum,
+        T *row_residual,
+        T *col_residual,
+        T *a,
+        T *b,
+        T *alpha) {
+    
+    //T gamma = (2 * ((*x_sum) - 1.) - (*alpha)) / (n_rows + n_cols);
+    T ab_val, rs_val, residual = 0;
+    int offset = UPDATE_AUX_BLOCK_SIZE_X * blockIdx.x + threadIdx.x;
+    int work_size;
+    T scale_factor = step_prev / step;
+
+    if (blockIdx.y == 0) { // row
+        work_size = min(CEILDIV(n_rows - offset, G_BLOCK_SIZE), UPDATE_AUX_WORK_SIZE);
+        for (int idx = 0; idx < work_size; idx++) {
+            rs_val = row_sum[offset] - p[offset];
+            phi1[offset] = phi1[offset] * scale_factor;
+            a[offset] = a[offset] * scale_factor + (1 - scale_factor)*rs_val;
+            offset += G_BLOCK_SIZE;
+        }
+    } else { // col
+        work_size = min(CEILDIV(n_cols - offset, G_BLOCK_SIZE), UPDATE_AUX_WORK_SIZE);
+        for (int idx = 0; idx < work_size; idx++) {
+            rs_val = col_sum[offset] - q[offset];
+            phi2[offset] = phi2[offset] * scale_factor;
+            b[offset] = b[offset] * scale_factor + (1 - scale_factor)*rs_val;
+            offset += G_BLOCK_SIZE;
+        }
+    }
+}
+
+template <typename T>
+__global__ void rescale_alpha(
+        const T step_prev,
+        const T step,
+        const T *x_sum, T *alpha) {
+
+    T scale_factor = step_prev / step;
+    T _alpha = (*alpha) * scale_factor + (1 - scale_factor) * ((*x_sum) - 1.);
+    *alpha = _alpha;
 }
