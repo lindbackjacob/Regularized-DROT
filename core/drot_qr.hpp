@@ -188,7 +188,11 @@ void quadratic_regularizer_drot(
     T _aux[6];
     T residual = 1e9;
     int n_iter = 0;
-    
+    T sparsity_iter;
+    T sparsity_avg = -1;
+    T max_sparsity = 1 - 1 / min(T(n_rows), T(n_cols));
+    T sparsity_thres = 1e-3;
+
     while ((n_iter < max_iters) /*&& (residual > eps)*/) {
         cudaMemset(aux, 0, 5 * sizeof(T));
         cudaMemset(row_sum_1, 0, n_rows * CEILDIV(n_cols, work_size_update_x) * sizeof(T));
@@ -226,6 +230,11 @@ void quadratic_regularizer_drot(
             // printf("%4d %.10f %.10f %.10f %.10f\n", n_iter, residual, _aux[4], _aux[1], _aux[0]);
             if (residual < eps) {
                 fix_x<T><<<CEILDIV(n_rows * n_cols, G_BLOCK_SIZE * FIX_X_WORK_SIZE), G_BLOCK_SIZE>>>(x, c, step_size, n_rows * n_cols);
+                break;
+            }
+            sparsity_iter = _aux[4] / T(n_rows * n_cols);
+            sparsity_avg = 0.5 * sparsity_iter + 0.5 * sparsity_avg;
+            if (abs(sparsity_iter - sparsity_avg) < sparsity_thres && sparsity_iter <= max_sparsity) {
                 break;
             }
         }
