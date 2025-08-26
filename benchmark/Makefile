@@ -15,13 +15,16 @@ DA_OUT_DATA_DIR := $(DATA_DIR)/data/da-out
 LOG_DIR := ./log/
 
 # ---- Stopping Criterior ----
-GLOBAL_EPS = 1e-4
+GLOBAL_EPS = 1e-5
 
 # ---- Optimal Transport Testsets ----
 # Problem Sizes
-OT_TESTS := "100 100" "500 500" "1000 1000" "2000 2000" "2000 3000" "3000 2000" "5000 5000" "10000 10000"
+# OT_TESTS := "100 100" "500 500" "1000 1000" "2000 2000" "2000 3000" "3000 2000" "5000 5000" "10000 10000"
+OT_TESTS := "1000 1000"
 # Unnormed Step Size
-OT_DROT_RHO := 2.0 1.0
+# OT_DROT_RHO := 2.0 1.0
+OT_DROT_RHO := 2.0
+
 # Unnormed Weight for Quadratic Regularizer of DROT
 OT_DROT_R_WEIGHT := 0. 5e-4 1e-3 5e-3 1e-2 3e-2 6e-2 1e-1 2e-1
 # Weight for Entropic Regularizer of Sinkhorn's Algorithm

@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <math.h>
+#include <cmath>
 #include <vector>
 #include "kernel_qr.hpp"
 #include "param_qr.hpp"
@@ -184,22 +185,30 @@ void quadratic_regularizer_drot(
         T *phi2,
         T *aux,
         int *_n_iter,
-        T *_objective) {
+        T *_objective,
+        T *_sparsity,
+        T *_final_step) {
     T _aux[6];
     T residual = 1e9;
     int n_iter = 0;
     T sparsity_iter;
-    T sparsity_avg = -1;
-    T max_sparsity = 1 - 1 / min(T(n_rows), T(n_cols));
-    T sparsity_thres = 1e-3;
+    T step_new;
+    T step_scale;
+    T sparsity_prev = -1;
+    T sparsity_avg = 0;
+    T max_sparsity = 1 - (1 / T(min(n_rows, n_cols)));
+    T sparsity_thres = 1e-2;
+
+    T adapted_step_size = step_size;
+    T adapted_scale = scale;
 
     while ((n_iter < max_iters) /*&& (residual > eps)*/) {
         cudaMemset(aux, 0, 5 * sizeof(T));
         cudaMemset(row_sum_1, 0, n_rows * CEILDIV(n_cols, work_size_update_x) * sizeof(T));
         cudaMemset(col_sum_1, 0, n_cols * CEILDIV(n_rows, UPDATE_X_BLOCK_SIZE_X) * sizeof(T));
         quadratic_regularizer_step(x,
-                step_size,
-                scale,
+                adapted_step_size,
+                adapted_scale,
                 a,
                 row_sum,
                 row_sum_1,
@@ -224,6 +233,7 @@ void quadratic_regularizer_drot(
             cudaMemcpy(_aux, aux, 5 * sizeof(T), cudaMemcpyDeviceToHost);
             residual = sqrt(_aux[2] + _aux[3]);
             *_objective = _aux[0];
+            *_final_step = adapted_step_size;
             // aux[0]: objective value, aux[1]: sum of matrix X
             // aux[2]: row residual,    aux[3]: col residual
             // aux[4]: sparsity,        aux[5]: alpha
@@ -233,10 +243,28 @@ void quadratic_regularizer_drot(
                 break;
             }
             sparsity_iter = _aux[4] / T(n_rows * n_cols);
-            sparsity_avg = 0.5 * sparsity_iter + 0.5 * sparsity_avg;
-            if (abs(sparsity_iter - sparsity_avg) < sparsity_thres && sparsity_iter <= max_sparsity) {
-                break;
-            }
+            sparsity_avg = T(0.75) * sparsity_iter + T(0.25) * sparsity_avg;
+
+
+            //*_sparsity = sparsity_iter - sparsity_prev;
+            // Check if condition for sparsity identification is fulfilled.
+            if ((abs(sparsity_iter - sparsity_prev) < sparsity_thres) && (sparsity_iter < max_sparsity) && (n_iter>=10) && (r_weight>0)) {
+                step_new = 2*sqrt(sparsity_iter*(1. - sparsity_iter)) / (r_weight * T(n_rows + n_cols));
+                step_scale = step_new / step_size;
+                *_sparsity = step_new;
+                // If the heuristic suggests to decrease the stepsize, we adapt the step size.
+                if (step_scale < 1) {
+                    adapted_step_size = step_new;
+                    adapted_scale = (1+ r_weight*T(n_rows + n_cols)*step_new);
+                    dim3 grid_update_aux(CEILDIV(max(n_rows, n_cols), UPDATE_AUX_BLOCK_SIZE_X), 2);
+                    dim3 block_update_aux(UPDATE_AUX_BLOCK_SIZE_X);
+                    rescale_dual_variables<T><<<grid_update_aux, block_update_aux>>>(
+                        n_rows, n_cols, step_scale, phi1, phi2, a, b, &aux[5]);
+                    sparsity_thres = -1;
+                }
+            } 
+            sparsity_prev = sparsity_iter;
+        
         }
         
         n_iter++;
@@ -263,6 +291,8 @@ T* quadratic_regularizer_drot_wrapper(const T *_c, // cost
         float *prep_dur_in_ms, // time elapsed in data preperation
         int *_n_iter, // number of iteration in test
         T *_objective, // objective value
+        T *_sparsity, // sparsity value
+        T *_final_step,
         bool use_warmup_init, // whether use warmup init
         bool return_x // whether return transportation plan
         ) {
@@ -366,7 +396,7 @@ T* quadratic_regularizer_drot_wrapper(const T *_c, // cost
                 c, p, q, n_rows, n_cols, step_size, scale, r_weight,
                 max_iters, eps, work_size_update_x, x, a, row_sum,
                 row_sum_1, row_sum_2, b, col_sum, col_sum_1, col_sum_2,
-                phi1, phi2, aux, _n_iter, _objective);
+                phi1, phi2, aux, _n_iter, _objective, _sparsity, _final_step);
 
     // record all done
     cudaEventRecord(end);

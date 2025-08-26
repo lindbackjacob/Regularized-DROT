@@ -38,10 +38,12 @@ void run(const std::string filedir,
     T *x = NULL;
     int test_n_iter = 0;
     T objective = 0;
+    T sp = 0;
+    T final_step = 0;
     
     x = quadratic_regularizer_drot_wrapper(&cost[0], &p[0], &q[0], n_rows,
         n_cols, step_size, r_weight, MAX_ITERS, EPS, &test_run_dur_in_ms,
-        &test_prep_dur_in_ms, &test_n_iter, &objective, use_warmup_init, true);
+        &test_prep_dur_in_ms, &test_n_iter, &objective, &sp, &final_step, use_warmup_init, true);
     
     for (int j = 0; j < n_cols; j++) {
         for (int i = 0; i < n_rows; i++) {

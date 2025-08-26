@@ -8,7 +8,7 @@ CONVERT_MAP = {
     "str": ["method", "history_size"],
     "float": ["eps", "rho", "r_weight", "runtime_ms", "objective", "runtime_ms_per_iteration",
               "residual", "gl_weight", "within_class_w2_dist", "learning_rate", "objective+L2",
-              "normed_within_class_w2_dist"],
+              "normed_within_class_w2_dist", "sparsity"],
 }
 
 def _convert(columns, content):
@@ -55,7 +55,7 @@ def compare_ot(df: pd.DataFrame):
         sub_df = df.loc[(df.n == n) & (df.m == m)]
         sub_df = sub_df.groupby(["method", "r_weight", "rho"], dropna=False).mean(numeric_only=True)
 
-        sfig = seaborn.scatterplot(sub_df, x="runtime_ms", y="objective", hue="method", alpha=0.4)
+        sfig = seaborn.scatterplot(sub_df, x="runtime_ms", y="n_iteration", hue="method", alpha=0.4)
         plt.ylabel("Objective <C,X>")
         plt.xlabel("Runtime (ms)")
         plt.title(f"Optimal Transport (Log Scale). N = {n}, M = {m}")
@@ -66,7 +66,7 @@ def compare_ot(df: pd.DataFrame):
         plt.clf()
 
 
-def compare_reg(df: pd.DataFrame):
+def compare_reg(df: pd.DataFrame, label=''):
     testsets = {}
     for i in range(len(df)):
         testsets[(df.iloc[i]["n"], df.iloc[i]["m"])] = True
@@ -77,14 +77,14 @@ def compare_reg(df: pd.DataFrame):
         sub_df = df.loc[(df.n == n) & (df.m == m)]
 
         plt.figure(figsize=(10,6))
-        sfig = seaborn.boxplot(sub_df, x="r_weight", y="runtime_ms", orient="v", hue="method", fliersize=0.5, linewidth=1, width=0.5)
+        sfig = seaborn.boxplot(sub_df, x="r_weight", y="n_iteration", orient="v", hue="method", fliersize=0.5, linewidth=1, width=0.5)
         plt.ylabel("Runtime in ms")
         plt.xlabel("Unnormed Weight for Quadratic Regularizer")
-        plt.title(f"Runtime Comparison (Log Scale). N={n}, M={m}")
+        plt.title(f"Runtime Comparison (Log Scale). N={n}, M={m}" + label)
         plt.yscale("log")
         plt.tight_layout()
         fig = sfig.get_figure()
-        fig.savefig(f"./plot/REG_{n}-{m}.png", dpi=300)
+        fig.savefig(f"./plot/REG_{label}_{n}-{m}.png", dpi=300)
         plt.clf()
 
 def compare_da(df: pd.DataFrame):
@@ -112,21 +112,27 @@ def compare_da(df: pd.DataFrame):
 LOG_DIR = "./log/"
 os.makedirs("./plot", exist_ok=True)
 
-# Compare Optimal Transport
-quad_drot_df = load_log(os.path.join(LOG_DIR, "quad_drot.log"))
-sk_df = load_log(os.path.join(LOG_DIR, "sk_entropic.log"))
-lbfgs_df = load_log(os.path.join(LOG_DIR, "lbfgs.log"))
-ot_df = pd.concat([quad_drot_df, sk_df, lbfgs_df])
-compare_ot(ot_df)
+# # Compare Optimal Transport
+# quad_drot_df = load_log(os.path.join(LOG_DIR, "quad_drot.log"))
+# sk_df = load_log(os.path.join(LOG_DIR, "sk_entropic.log"))
+# lbfgs_df = load_log(os.path.join(LOG_DIR, "lbfgs.log"))
+# ot_df = pd.concat([quad_drot_df, sk_df, lbfgs_df])
+# compare_ot(ot_df)
 
-# Compare Domain Adaptation
-gl_drot_df = load_log(os.path.join(LOG_DIR, "gl_drot_amend.log"))
-gl_sk_df = load_log(os.path.join(LOG_DIR, "sk_entropic_gl_amend.log"))
-da_df = pd.concat([gl_drot_df, gl_sk_df])
-compare_da(da_df)
+# # Compare Domain Adaptation
+# gl_drot_df = load_log(os.path.join(LOG_DIR, "gl_drot_amend.log"))
+# gl_sk_df = load_log(os.path.join(LOG_DIR, "sk_entropic_gl_amend.log"))
+# da_df = pd.concat([gl_drot_df, gl_sk_df])
+# compare_da(da_df)
 
-# Compare Reg and Runtime between DROT and L-BFGS
+# # Compare Reg and Runtime between DROT and L-BFGS
+# quad_drot_df = load_log(os.path.join(LOG_DIR, "quad_drot.log"))
+# lbfgs_df = load_log(os.path.join(LOG_DIR, "lbfgs.log"))
+# reg_df = pd.concat([quad_drot_df, lbfgs_df])
+# compare_reg(reg_df)
+
 quad_drot_df = load_log(os.path.join(LOG_DIR, "quad_drot.log"))
-lbfgs_df = load_log(os.path.join(LOG_DIR, "lbfgs.log"))
-reg_df = pd.concat([quad_drot_df, lbfgs_df])
+quad_drot_heur_df = load_log(os.path.join(LOG_DIR, "quad_drot_heur.log"))
+quad_drot_heur_df['method'] = 'heuristic'
+reg_df = pd.concat([quad_drot_df, quad_drot_heur_df])
 compare_reg(reg_df)

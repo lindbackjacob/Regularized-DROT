@@ -24,8 +24,7 @@ void multi_experiment(const std::string filedir,
         const int max_iters,
         const int benchmark) {
     
-    std::vector<T> prep_duration, run_duration, n_iteration, objectives;
-
+    std::vector<T> prep_duration, run_duration, n_iteration, objectives, sparsity, final_step;
     // test with uniform distribution
     std::vector<T> p(n_rows, 1/(T) n_rows);
     std::vector<T> q(n_cols, 1/(T) n_cols);
@@ -43,15 +42,20 @@ void multi_experiment(const std::string filedir,
         T *x = NULL;
         int test_n_iter = 0;
         T objective = 0;
-        
+        T sp = 0;
+        T step = 0;
+
         x = quadratic_regularizer_drot_wrapper(&cost[0], &p[0], &q[0], n_rows,
             n_cols, step_size, r_weight, max_iters, eps, &test_run_dur_in_ms,
-            &test_prep_dur_in_ms, &test_n_iter, &objective, use_warmup_init, false);
+            &test_prep_dur_in_ms, &test_n_iter, &objective, &sp, &step,
+             use_warmup_init, false);
 
         prep_duration.push_back(test_prep_dur_in_ms);
         run_duration.push_back(test_run_dur_in_ms);
         n_iteration.push_back((float) test_n_iter);
         objectives.push_back(objective);
+        sparsity.push_back(sp);
+        final_step.push_back(step);
     }
 
     if (benchmark == 0) {
@@ -82,11 +86,11 @@ void multi_experiment(const std::string filedir,
 
         T mean_obj, std_obj;
         utils::calc_mean_std<T>(objectives, &mean_obj, &std_obj);
-        printf("test_index\tmethod\tn\tm\teps\tuse_warmup_init\trho\tr_weight\tmax_iters\truntime_ms\tobjective\tn_iteration\truntime_ms_per_iteration\n");
+        printf("test_index\tmethod\tn\tm\teps\tuse_warmup_init\trho\tr_weight\tmax_iters\truntime_ms\tobjective\tn_iteration\truntime_ms_per_iteration\tsparsity\tfinal_step\n");
         for (int idx = 1; idx < n_tests; idx++) {
-            printf("%d\tquad_drot\t%d\t%d\t%.8f\t%d\t%.8f\t%.8f\t%d\t%.8f\t%.8f\t%d\t%.8f\n",
+            printf("%d\tquad_drot\t%d\t%d\t%.8f\t%d\t%.8f\t%.8f\t%d\t%.8f\t%.8f\t%d\t%.8f\t%.8f\t%.8f\n",
                 idx, n_rows, n_cols, eps, use_warmup_init, step_size * (n_rows + n_cols), r_weight, max_iters,
-                run_duration[idx], objectives[idx], int(n_iteration[idx]), run_duration[idx] / float(n_iteration[idx]));
+                run_duration[idx], objectives[idx], int(n_iteration[idx]), run_duration[idx] / float(n_iteration[idx]), sparsity[idx], final_step[idx]);
         }
     }
 }

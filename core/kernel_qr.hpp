@@ -94,7 +94,7 @@ __global__ void quadratic_regularizer_update_x_even_old(
             t_row_sum += x_val;
             t_obj_sum += x_val * c_val;
 
-            if (x_val == 0.) {
+            if (x_val == 0.0) {
                 t_sparsity += 1.;
             }
 
@@ -261,7 +261,7 @@ __global__ void quadratic_regularizer_update_x_even(
         // accumulate objective value
         t_obj_sum += x_val * c_val;
 
-        if (x_val == 0.) {
+        if (x_val == 0.0) {
             t_sparsity += 1.;
         }
 
@@ -498,4 +498,37 @@ __global__ void fix_x(
         }
         offset += G_BLOCK_SIZE;
     }
+}
+
+
+template <typename T>
+__global__ void rescale_dual_variables(const int n_rows,
+        const int n_cols,
+        const T scale,
+        T *phi1,
+        T *phi2,
+        T *a,
+        T *b,
+        T *alpha) {
+    int offset = UPDATE_AUX_BLOCK_SIZE_X * blockIdx.x + threadIdx.x;
+    int work_size;
+
+    if (blockIdx.y == 0) { // row
+        work_size = min(CEILDIV(n_rows - offset, G_BLOCK_SIZE), UPDATE_AUX_WORK_SIZE);
+        for (int idx = 0; idx < work_size; idx++) {
+            
+            phi1[offset] *= scale;
+            a[offset] *= scale;
+            offset += G_BLOCK_SIZE;
+        }
+    } else { // col
+        work_size = min(CEILDIV(n_cols - offset, G_BLOCK_SIZE), UPDATE_AUX_WORK_SIZE);
+        for (int idx = 0; idx < work_size; idx++) {
+            phi2[offset] *= scale;
+            b[offset] *= scale;
+            offset += G_BLOCK_SIZE;
+        }
+    }
+    T _alpha = (*alpha)*scale;
+    *alpha = _alpha;
 }
