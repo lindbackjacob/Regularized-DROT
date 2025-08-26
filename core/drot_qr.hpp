@@ -73,7 +73,7 @@ void quadratic_regularizer_step(T *x,
         T *aux) {
     // aux[0]: objective value, aux[1]: sum of matrix X
     // aux[2]: row residual,    aux[3]: col residual
-    // aux[4]: alpha
+    // aux[4]: sparsity         aux[5]: alpha,
 
     dim3 grid_update_x(CEILDIV(n_rows, UPDATE_X_BLOCK_SIZE_X),
             CEILDIV(n_cols, work_size_update_x));
@@ -94,7 +94,8 @@ void quadratic_regularizer_step(T *x,
                 work_size_update_x,
                 row_sum_1,
                 col_sum_1,
-                &aux[0]
+                &aux[0],
+                &aux[4]
             );
         } else {
             quadratic_regularizer_update_x_even_old<T><<<grid_update_x, block_update_x>>>(
@@ -109,7 +110,8 @@ void quadratic_regularizer_step(T *x,
                 work_size_update_x,
                 row_sum_1,
                 col_sum_1,
-                &aux[0]
+                &aux[0],
+                &aux[4]
             );
         }
     } else {
@@ -149,9 +151,9 @@ void quadratic_regularizer_step(T *x,
     dim3 grid_update_aux(CEILDIV(max(n_rows, n_cols), UPDATE_AUX_BLOCK_SIZE_X), 2);
     dim3 block_update_aux(UPDATE_AUX_BLOCK_SIZE_X);
     quadratic_regularizer_update_aux<T><<<grid_update_aux, block_update_aux>>>(
-            n_rows, n_cols, phi1, phi2, p, q, row_sum, col_sum, &aux[1], row_sum_1, col_sum_1, a, b, &aux[4]);
+            n_rows, n_cols, phi1, phi2, p, q, row_sum, col_sum, &aux[1], row_sum_1, col_sum_1, a, b, &aux[5]);
     
-    update_alpha<T><<<1, 1>>>(&aux[1], &aux[4]);
+    update_alpha<T><<<1, 1>>>(&aux[1], &aux[5]);
     reduce_axis_sum<T>(1, CEILDIV(n_rows, UPDATE_AUX_BLOCK_SIZE_X) * 2, row_sum_1, row_sum_2, &aux[2]);
     reduce_axis_sum<T>(1, CEILDIV(n_cols, UPDATE_AUX_BLOCK_SIZE_X) * 2, col_sum_1, col_sum_2, &aux[3]);
 }
@@ -183,12 +185,12 @@ void quadratic_regularizer_drot(
         T *aux,
         int *_n_iter,
         T *_objective) {
-    T _aux[5];
+    T _aux[6];
     T residual = 1e9;
     int n_iter = 0;
     
     while ((n_iter < max_iters) /*&& (residual > eps)*/) {
-        cudaMemset(aux, 0, 4 * sizeof(T));
+        cudaMemset(aux, 0, 5 * sizeof(T));
         cudaMemset(row_sum_1, 0, n_rows * CEILDIV(n_cols, work_size_update_x) * sizeof(T));
         cudaMemset(col_sum_1, 0, n_cols * CEILDIV(n_rows, UPDATE_X_BLOCK_SIZE_X) * sizeof(T));
         quadratic_regularizer_step(x,
@@ -220,7 +222,7 @@ void quadratic_regularizer_drot(
             *_objective = _aux[0];
             // aux[0]: objective value, aux[1]: sum of matrix X
             // aux[2]: row residual,    aux[3]: col residual
-            // aux[4]: alpha
+            // aux[4]: sparsity,        aux[5]: alpha
             // printf("%4d %.10f %.10f %.10f %.10f\n", n_iter, residual, _aux[4], _aux[1], _aux[0]);
             if (residual < eps) {
                 fix_x<T><<<CEILDIV(n_rows * n_cols, G_BLOCK_SIZE * FIX_X_WORK_SIZE), G_BLOCK_SIZE>>>(x, c, step_size, n_rows * n_cols);
@@ -296,8 +298,8 @@ T* quadratic_regularizer_drot_wrapper(const T *_c, // cost
 
     // aux[0]: objective value, aux[1]: sum of matrix X
     // aux[2]: row residual,    aux[3]: col residual
-    // aux[4]: alpha
-    cudaMalloc((void**)&aux, 5*sizeof(T));
+    // aux[4]: sparsity         aux[5]: alpha
+    cudaMalloc((void**)&aux, 6*sizeof(T));
 
     // copy data from CPU to GPU
     cudaMemcpy(c, _c, mat_size, cudaMemcpyHostToDevice);

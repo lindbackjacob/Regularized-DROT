@@ -60,13 +60,15 @@ __global__ void quadratic_regularizer_update_x_even_old(
         const int work_size,
         T *block_row_sum,
         T *block_col_sum,
-        T *obj
+        T *obj,
+        T *sparsity
 ) {
     const int n = UPDATE_X_BLOCK_SIZE_X * blockIdx.x + threadIdx.x;
     const int m = work_size * blockIdx.y;
     const int tm = min(work_size, n_cols - m);
     T t_row_sum = 0, t_col_sum, x_val, c_val;
     T t_obj_sum = 0;
+    T t_sparsity = 0;
 
     // load phi_1 to register
     T r_phi1;
@@ -91,6 +93,11 @@ __global__ void quadratic_regularizer_update_x_even_old(
             x[offset] = x_val - step_size * c_val;
             t_row_sum += x_val;
             t_obj_sum += x_val * c_val;
+
+            if (x_val == 0.) {
+                t_sparsity += 1.;
+            }
+
             t_col_sum = _warp_reduce_sum(x_val);
             if (threadIdx.x % 32 == 0) {
                 atomicAdd(&block_col_sum[(m + idx) * gridDim.x + blockIdx.x], t_col_sum);
@@ -107,8 +114,10 @@ __global__ void quadratic_regularizer_update_x_even_old(
         }
     }
     t_obj_sum = _warp_reduce_sum(t_obj_sum);
+    t_sparsity = _warp_reduce_sum(t_sparsity);
     if (threadIdx.x % 32 == 0) {
         atomicAdd(obj, t_obj_sum);
+        atomicAdd(sparsity, t_sparsity);
     }
 }
 
@@ -182,7 +191,8 @@ __global__ void quadratic_regularizer_update_x_even(
         const int work_size,
         T *block_row_sum,
         T *block_col_sum,
-        T *obj
+        T *obj,
+        T *sparsity
 ) {
     const int n_start = UPDATE_X_BLOCK_SIZE_X * blockIdx.x;
     const int n = n_start + threadIdx.x;
@@ -190,6 +200,7 @@ __global__ void quadratic_regularizer_update_x_even(
     const int tm = min(work_size, n_cols - m);
     T t_col_sum, x_val, c_val;
     T t_obj_sum = 0, leftover = 0;
+    T t_sparsity = 0;
     bool have_leftover = false;
 
     // load phi1 to shared memory
@@ -249,6 +260,11 @@ __global__ void quadratic_regularizer_update_x_even(
         
         // accumulate objective value
         t_obj_sum += x_val * c_val;
+
+        if (x_val == 0.) {
+            t_sparsity += 1.;
+        }
+
         // accumulate sum of col
         t_col_sum = _warp_reduce_sum((n + shift < n_rows)?(x_val + leftover):leftover);
         if (threadIdx.x % 32 == 0) {
@@ -272,8 +288,10 @@ __global__ void quadratic_regularizer_update_x_even(
     atomicAdd(&block_row_sum[((n + G_BLOCK_SIZE) % n_rows) * gridDim.y + blockIdx.y], row_sum[threadIdx.x + G_BLOCK_SIZE]);
 
     t_obj_sum = _warp_reduce_sum(t_obj_sum);
+    t_sparsity = _warp_reduce_sum(t_sparsity);
     if (threadIdx.x % 32 == 0) {
         atomicAdd(obj, t_obj_sum);
+        atomicAdd(sparsity, t_sparsity);
     }
 }
 
