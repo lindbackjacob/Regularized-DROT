@@ -80,14 +80,14 @@ def compare_reg(df: pd.DataFrame, label=''):
     for (n, m) in testsets:
         sub_df = df.loc[(df.n == n) & (df.m == m) & (df.r_weight < 7) & (df.r_weight != 0.1) & (df.r_weight != 0.2)]
         sub_df.loc[:, 'r_weight'] = np.round(sub_df['r_weight'],2)
-        plt.figure(figsize=(12,6))
+        plt.figure(figsize=(6,6))
         #sfig, ax = plt.subplots(1, figsize=(12,6))
         ax = seaborn.stripplot(sub_df, x="r_weight", y="runtime_ms", orient="v", hue="method", dodge=True, alpha=0.2)#, palette='Set1')#, fliersize=0.5, linewidth=1, width=0.5)    
         ax = seaborn.boxplot(sub_df, x="r_weight", y="runtime_ms", orient="v", hue="method", fliersize=0.5, linewidth=1, width=0.5, dodge=True, ax=ax, showfliers=False, boxprops={'alpha': 0.75})#, palette='Set1')
-        
-        plt.ylabel("Runtime in ms", fontsize=16)
+        ax.grid(axis='y')
+        plt.ylabel("Runtime [ms]", fontsize=16)
         plt.xlabel("Regularization parameter", fontsize=16)
-        plt.title(f"Runtime Comparison (Log Scale). N={n}, M={m}" + label, fontsize=20)
+        plt.title(f"N={n}, M={m}" + label, fontsize=20)
         handles, previous_labels = ax.get_legend_handles_labels()
         ax.legend(handles=handles[-2:], labels=['Default stepsize', 'Heuristic'], fontsize=16)
         #plt.yscale("log")
