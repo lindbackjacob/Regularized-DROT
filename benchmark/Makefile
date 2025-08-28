@@ -19,14 +19,15 @@ GLOBAL_EPS = 1e-5
 
 # ---- Optimal Transport Testsets ----
 # Problem Sizes
-# OT_TESTS := "100 100" "500 500" "1000 1000" "2000 2000" "2000 3000" "3000 2000" "5000 5000" "10000 10000"
-OT_TESTS := "1000 1000"
+OT_TESTS := "100 100" "500 500" "1000 1000" "2000 2000" "2000 3000" "3000 2000" "5000 5000" "10000 10000"
+#OT_TESTS := "1000 1000"
 # Unnormed Step Size
 # OT_DROT_RHO := 2.0 1.0
 OT_DROT_RHO := 2.0
 
-# Unnormed Weight for Quadratic Regularizer of DROT
-OT_DROT_R_WEIGHT := 0. 5e-4 1e-3 5e-3 1e-2 3e-2 6e-2 1e-1 2e-1
+# Unnormed Weight for Quadratic Regularizer of DROT#
+# OT_DROT_R_WEIGHT := 0. 5e-4 1e-3 5e-3 1e-2 3e-2 6e-2 1e-1 2e-1
+OT_DROT_R_WEIGHT := 0. 0.1 0.2 0.4 0.8 1.6 3.2 6.4 12.8 
 # Weight for Entropic Regularizer of Sinkhorn's Algorithm
 OT_SK_R_WEIGHT := 1e-4 5e-4 1e-3 5e-3 1e-2 5e-2 1e-1 5e-1 1e+0 1e+1 1e+2
 # Learning Rate for L-BFGS Solver
@@ -184,3 +185,22 @@ bin/singleexp_glr.o: $(SRC)
 clean:
 	rm -rf ./bin
 	rm -rf $(DATA_DIR)/data
+
+
+# DEBUG for DROT
+# N_ITERATIONS = 10 20 30 40 50 60 70 80 90 100 110 120 130 140 150 160 170 180 190 200
+N_ITERATIONS = 20 40 60 80 100 120 140 160 180 200 220 240 260 280 300 320 340 360 380 400
+
+debug-drot: build
+	mkdir -p $(LOG_DIR)
+	echo "" > $(LOG_DIR)/quad_drot.log
+	for i in $(OT_TESTS); do \
+		set -- $$i; \
+		n=$$1; \
+    	m=$$2; \
+		for rho in $(OT_DROT_RHO); do \
+			for iter in $(N_ITERATIONS); do \
+				./bin/multiexp_qr.o $(OT_DATA_DIR) $$n $$m $(NTESTS) $$rho 0.64 $(DROT_USE_WARMUP) $(GLOBAL_EPS) $$iter 1 >> log/quad_drot.log; \
+			done; \
+		done; \
+	done

@@ -1,3 +1,4 @@
+from cProfile import label
 import os
 import seaborn
 import matplotlib.pyplot as plt
@@ -8,7 +9,7 @@ CONVERT_MAP = {
     "str": ["method", "history_size"],
     "float": ["eps", "rho", "r_weight", "runtime_ms", "objective", "runtime_ms_per_iteration",
               "residual", "gl_weight", "within_class_w2_dist", "learning_rate", "objective+L2",
-              "normed_within_class_w2_dist", "sparsity"],
+              "normed_within_class_w2_dist", "sparsity", "final_step"],
 }
 
 def _convert(columns, content):
@@ -109,6 +110,26 @@ def compare_da(df: pd.DataFrame):
         fig.savefig(f"./plot/DA_{n}-{m}.png", dpi=300)
         plt.clf()
 
+def debug_plot(df: pd.DataFrame, testcase=46):
+    testsets = {}
+    for i in range(len(df)):
+        testsets[(df.iloc[i]["n"], df.iloc[i]["m"])] = True
+    testsets = [item for item in testsets.keys()]
+    testsets.sort(key=lambda x: x[0] * 1e5 + x[1])
+
+    for (n, m) in testsets:
+        sub_df = df.loc[(df.n == n) & (df.m == m) & (df.test_index == testcase)]
+
+        fig, ax = plt.subplots(1, 2, figsize=(10,6))
+        ax[0].semilogy(sub_df['max_iters'], sub_df['objective'])
+        ax[1].semilogy(sub_df['max_iters'], sub_df['sparsity'])
+        ax[0].set_ylabel("Objective")
+        ax[1].set_ylabel("Residual")
+        plt.tight_layout()
+        fig.savefig(f"./plot/debug:testcase:{testcase}_{n}-{m}.png", dpi=300)
+        plt.clf()
+
+
 LOG_DIR = "./log/"
 os.makedirs("./plot", exist_ok=True)
 
@@ -136,3 +157,4 @@ quad_drot_heur_df = load_log(os.path.join(LOG_DIR, "quad_drot_heur.log"))
 quad_drot_heur_df['method'] = 'heuristic'
 reg_df = pd.concat([quad_drot_df, quad_drot_heur_df])
 compare_reg(reg_df)
+#debug_plot(quad_drot_df, testcase=46)
