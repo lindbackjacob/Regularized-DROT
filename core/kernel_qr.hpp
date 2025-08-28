@@ -529,6 +529,8 @@ __global__ void rescale_dual_variables(const int n_rows,
             offset += G_BLOCK_SIZE;
         }
     }
-    T _alpha = (*alpha)*scale;
-    *alpha = _alpha;
+    if ((blockIdx.x == 0) && (blockIdx.y == 0) && (threadIdx.x == 0)) {
+        T _alpha = (*alpha) * scale;
+        *alpha = _alpha;
+    }
 }

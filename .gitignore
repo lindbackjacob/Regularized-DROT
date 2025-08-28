@@ -7,6 +7,6 @@
 /benchmark/bin/
 /benchmark/data/
 /benchmark/log/
-/benchmark/plot/
+#/benchmark/plot/
 /benchmark/log.bak/
 /benchmark/utils/get_table.py
